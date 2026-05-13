@@ -1,5 +1,5 @@
 fn draw_console_pie_chart(inside_count: usize, total: usize) {
-    let width = 50;  // Немного увеличим для наглядности
+    let width = 50; // Немного увеличим для наглядности
     let height = 20;
     let radius = 9.0;
     let center_x = 25.0;
@@ -11,12 +11,19 @@ fn draw_console_pie_chart(inside_count: usize, total: usize) {
     } else {
         0.0
     };
-    
+
     // Угол границы (в радианах)
     let threshold_angle = (percent_inside / 100.0) * 2.0 * std::f64::consts::PI;
     println!("Всего точек: {}", total);
-    println!("Внутри области (O): {} ({:.1}%)", inside_count, percent_inside);
-    println!("Снаружи области (.): {} ({:.1}%)", total - inside_count, 100.0 - percent_inside);
+    println!(
+        "Внутри области (O): {} ({:.1}%)",
+        inside_count, percent_inside
+    );
+    println!(
+        "Снаружи области (.): {} ({:.1}%)",
+        total - inside_count,
+        100.0 - percent_inside
+    );
     println!();
 
     for y in 0..height {
@@ -29,10 +36,10 @@ fn draw_console_pie_chart(inside_count: usize, total: usize) {
             if dist < radius {
                 // Вычисляем угол точки (atan2 дает от -PI до PI)
                 let mut angle = dy.atan2(dx);
-                
+
                 // Сдвигаем на 90 градусов (PI/2), чтобы сектор начинался сверху
                 angle -= std::f64::consts::FRAC_PI_2;
-                
+
                 // Приводим к диапазону [0..2PI]
                 if angle < 0.0 {
                     angle += 2.0 * std::f64::consts::PI;
@@ -44,52 +51,11 @@ fn draw_console_pie_chart(inside_count: usize, total: usize) {
                     print!("."); // Пустая часть
                 }
             } else {
-                print!(" "); 
+                print!(" ");
             }
         }
         println!();
     }
-}
-
-
-
-fn dominant_search(
-    points: Vec<(f64, f64)>,
-) -> Result<(Vec<usize>, Vec<usize>), Box<dyn std::error::Error>> {
-    // Убрали неиспользуемые переменные, чтобы убрать warnings
-    
-    let mut x_coordinates = points.iter().map(|f| f.0).collect::<Vec<f64>>();
-    x_coordinates.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    x_coordinates.dedup_by(|a, b| (*a - *b).abs() < f64::EPSILON);
-
-    let mut y_coordinates = points.iter().map(|f| f.1).collect::<Vec<f64>>();
-    y_coordinates.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    y_coordinates.dedup_by(|a, b| (*a - *b).abs() < f64::EPSILON);
-
-    let mut grid = vec![vec![0_usize; y_coordinates.len()]; x_coordinates.len()];
-
-    for point in &points {
-        let x_idx = x_coordinates
-            .iter()
-            .position(|&x| (x - point.0).abs() < f64::EPSILON)
-            .unwrap();
-        let y_idx = y_coordinates
-            .iter()
-            .position(|&y| (y - point.1).abs() < f64::EPSILON)
-            .unwrap();
-
-        for i in x_idx..x_coordinates.len() {
-            for j in y_idx..y_coordinates.len() {
-                grid[i][j] += 1;
-            }
-        }
-    }
-    
-    print_grid(&grid, &x_coordinates, &y_coordinates);
-    
-    
-
-    Ok((Vec::new(), Vec::new())) // Возвращаем пустые векторы
 }
 
 fn print_grid(grid: &Vec<Vec<usize>>, x_coordinates: &Vec<f64>, y_coordinates: &Vec<f64>) {
@@ -119,30 +85,108 @@ fn print_grid(grid: &Vec<Vec<usize>>, x_coordinates: &Vec<f64>, y_coordinates: &
     println!();
 }
 
+fn dominant_search(
+    points: Vec<(f64, f64)>,
+    x_l: f64,
+    x_r: f64,
+    y_b: f64,
+    y_t: f64,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    // 1. Собираем, сортируем и удаляем дубликаты для X
+    let mut x_coordinates = points.iter().map(|f| f.0).collect::<Vec<f64>>();
+    x_coordinates.sort_by(f64::total_cmp);
+    x_coordinates.dedup_by(|a, b| (*a - *b).abs() < f64::EPSILON);
 
-fn main() {
+    // 2. Собираем, сортируем и удаляем дубликаты для Y
+    let mut y_coordinates = points.iter().map(|f| f.1).collect::<Vec<f64>>();
+    y_coordinates.sort_by(f64::total_cmp);
+    y_coordinates.dedup_by(|a, b| (*a - *b).abs() < f64::EPSILON);
+    // Инициализация префиксной сетки
+    let mut grid = vec![vec![0_usize; y_coordinates.len()]; x_coordinates.len()];
+
+    // 3. Заполнение сетки (оптимизировано через бинарный поиск)
+    for point in &points {
+        let x_idx = x_coordinates
+            .binary_search_by(|probe| probe.total_cmp(&point.0))
+            .map_err(|_| "Компонента X не найдена в координатах")?;
+
+        let y_idx = y_coordinates
+            .binary_search_by(|probe| probe.total_cmp(&point.1))
+            .map_err(|_| "Компонента Y не найдена в координатах")?;
+
+        for i in x_idx..x_coordinates.len() {
+            for j in y_idx..y_coordinates.len() {
+                grid[i][j] += 1;
+            }
+        }
+    }
+
+    print_grid(&grid, &x_coordinates, &y_coordinates);
+
+    // 4. Поиск граничных индексов в сетке с помощью partition_point
+    // Находим первый индекс, где координата НЕ меньше/больше заданной границы
+    let idx_x_r = x_coordinates
+        .partition_point(|&x| x <= x_r)
+        .saturating_sub(1);
+    let idx_x_l = x_coordinates
+        .partition_point(|&x| x < x_l)
+        .saturating_sub(1);
+    let idx_y_t = y_coordinates
+        .partition_point(|&y| y <= y_t)
+        .saturating_sub(1);
+    let idx_y_b = y_coordinates
+        .partition_point(|&y| y < y_b)
+        .saturating_sub(1);
+
+    // Вызов вашей функции отладки (закомментировано для примера)
+    // print_grid(&grid, &x_coordinates, &y_coordinates);
+
+    // 5. Расчет количества точек внутри прямоугольной области [x_l, x_r] x [y_b, y_t]
+    // Используется стандартная формула двумерных префиксных сумм
+    let count_inside = grid[idx_x_r][idx_y_t] - grid[idx_x_r][idx_y_b] - grid[idx_x_l][idx_y_t]
+        + grid[idx_x_l][idx_y_b];
+
+    println!("Углы прямоугольника:({},{}),({},{})", x_l, y_b, x_r, y_t);
+
+    Ok(count_inside)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dots = vec![
-        // Три дубликата
-        (5.0, 5.0), (5.0, 5.0), (5.0, 5.0),
-        
-        // X = 2 (5 точек)
-        (2.0, 1.0), (2.0, 3.0), (2.0, 5.0), (2.0, 7.0), (2.0, 9.0),
-        
-        // X = 8 (5 точек)
-        (8.0, 1.0), (8.0, 3.0), (8.0, 5.0), (8.0, 7.0), (8.0, 9.0),
-        
-        // Y = 3 (5 точек)
-        (1.0, 3.0), (3.0, 3.0), (5.0, 3.0), (7.0, 3.0), (9.0, 3.0),
-        
-        // Y = 7 (5 точек)
-        (1.0, 7.0), (3.0, 7.0), (5.0, 7.0), (7.0, 7.0), (9.0, 7.0),
-        
-        // Уникальные точки
-        (4.0, 4.0), (6.0, 6.0), (10.0, 10.0), (1.0, 10.0), (10.0, 1.0),
+        (5.0, 5.0),
+        (5.0, 5.0),
+        (5.0, 5.0),
+        (2.0, 1.0),
+        (2.0, 3.0),
+        (2.0, 5.0),
+        (2.0, 7.0),
+        (2.0, 9.0),
+        (8.0, 1.0),
+        (8.0, 3.0),
+        (8.0, 5.0),
+        (8.0, 7.0),
+        (8.0, 9.0),
+        (1.0, 3.0),
+        (3.0, 3.0),
+        (5.0, 3.0),
+        (7.0, 3.0),
+        (9.0, 3.0),
+        (1.0, 7.0),
+        (3.0, 7.0),
+        (5.0, 7.0),
+        (7.0, 7.0),
+        (9.0, 7.0),
+        (4.0, 4.0),
+        (6.0, 6.0),
+        (10.0, 10.0),
+        (1.0, 10.0),
+        (10.0, 1.0),
     ];
-    
-    let _grid = dominant_search(dots);
 
-    draw_console_pie_chart(10,40);
+    // Передаем реальные координаты f64 вместо индексов матрицы
+    let inside = dominant_search(dots, 3.0, 6.0, 3.0, 9.0)?;
+    println!("Points inside rectangle: {}", inside);
 
+    draw_console_pie_chart(inside, 28); // Передаем результат в чарт (28 — всего точек)
+    Ok(())
 }
